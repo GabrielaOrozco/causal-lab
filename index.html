@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Laboratorio de Inferencia Causal</title>
+  <meta name="description" content="Aplicación web interactiva para aprender inferencia causal mediante simulaciones en el navegador, inspirada en Causal Inference: The Mixtape.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles/main.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#/" class="brand" id="brand-link">
+        <span class="brand-mark" aria-hidden="true">ΔΔ</span>
+        <span class="brand-text">
+          <strong>Laboratorio de Inferencia Causal</strong>
+          <small>Simulaciones interactivas en el navegador</small>
+        </span>
+      </a>
+      <nav class="site-nav" aria-label="Navegación principal">
+        <a href="#/" class="nav-link" data-route="/">Módulos</a>
+        <a href="#/did" class="nav-link" data-route="/did">Diferencias en diferencias</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="app-root" class="container app-main" tabindex="-1">
+    <!-- Contenido renderizado dinámicamente según la ruta hash -->
+    <noscript>
+      <div class="card">
+        <h2>JavaScript requerido</h2>
+        <p>Este laboratorio ejecuta las simulaciones estadísticas directamente en tu navegador. Activa JavaScript para continuar.</p>
+      </div>
+    </noscript>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>
+        Inspirado en <em>Causal Inference: The Mixtape</em> de Scott Cunningham.
+        Explicaciones, código y simulaciones elaboradas desde cero para aprendizaje interactivo.
+      </p>
+      <p class="footer-meta">100% estático · Sin servidor · Rutas relativas</p>
+    </div>
+  </footer>
+
+  <!-- Librería de gráficas por CDN (gratuita) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+
+  <!-- Núcleo de la aplicación -->
+  <script defer src="./src/core/modules.js"></script>
+  <script defer src="./src/core/homeView.js"></script>
+
+  <!-- Módulo 1: Diferencias en diferencias -->
+  <script defer src="./src/modules/did/didMath.js"></script>
+  <script defer src="./src/modules/did/didView.js"></script>
+
+  <!-- Arranque y enrutador -->
+  <script defer src="./src/app.js"></script>
+</body>
+</html>
