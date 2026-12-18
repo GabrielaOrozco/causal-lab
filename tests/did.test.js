@@ -154,6 +154,73 @@ function runTests() {
     approxEqual(avgGap, runA.table2x2.did, 1e-12, "Brecha promedio vs contrafactual debe igualar DiD");
   });
 
+  test("6. Distancia promedio en t >= 0 (contrafactual verdadero − DiD) es igual a DiD − efecto verdadero", function () {
+    var scenarios = [
+      { effect: 5, levelDiff: 4, trendDiff: 0, noise: 0, unitsPerGroup: 30, seed: 2025 },
+      { effect: 5, levelDiff: 4, trendDiff: 0, noise: 2.4, unitsPerGroup: 25, seed: 101 },
+      { effect: -4, levelDiff: 7, trendDiff: 1.3, noise: 0, unitsPerGroup: 20, seed: 42 },
+      { effect: 3.5, levelDiff: -5, trendDiff: -0.9, noise: 3.1, unitsPerGroup: 15, seed: 888 },
+    ];
+
+    scenarios.forEach(function (cfg, idx) {
+      var res = didMath.analyzeDiD(cfg);
+      var postSeries = res.series.filter(function (s) {
+        return s.period >= 0;
+      });
+      var avgDiffLines =
+        postSeries.reduce(function (acc, s) {
+          return acc + (s.trueCounterfactualMean - s.didCounterfactualMean);
+        }, 0) / postSeries.length;
+
+      var expectedBias = res.table2x2.did - res.estimators.trueEffect;
+      approxEqual(
+        avgDiffLines,
+        expectedBias,
+        1e-12,
+        "Escenario " + idx + ": distancia promedio entre contrafactuales debe igualar al sesgo"
+      );
+      approxEqual(
+        res.estimators.bias,
+        expectedBias,
+        1e-12,
+        "Escenario " + idx + ": estimators.bias debe coincidir"
+      );
+    });
+  });
+
+  test("7. Con tendencias paralelas y sin ruido, ambos contrafactuales coinciden en todos los periodos", function () {
+    var res = didMath.analyzeDiD({
+      effect: 6,
+      levelDiff: 5.5,
+      trendDiff: 0,
+      noise: 0,
+      unitsPerGroup: 30,
+      seed: 2025,
+    });
+
+    res.series.forEach(function (s) {
+      if (s.period < -1) {
+        assert.strictEqual(s.didCounterfactualMean, null, "Sin contrafactual DiD antes de t=-1");
+        assert.strictEqual(s.trueCounterfactualMean, null, "Sin contrafactual verdadero antes de t=-1");
+      } else {
+        approxEqual(
+          s.trueCounterfactualMean,
+          s.didCounterfactualMean,
+          1e-12,
+          "Ambos contrafactuales deben coincidir en t=" + s.period
+        );
+      }
+      if (s.period === -1) {
+        approxEqual(
+          s.trueCounterfactualMean,
+          s.treatedMean,
+          1e-12,
+          "En t=-1 el contrafactual verdadero coincide con el tratado"
+        );
+      }
+    });
+  });
+
   var passed = 0;
   for (var i = 0; i < tests.length; i++) {
     try {

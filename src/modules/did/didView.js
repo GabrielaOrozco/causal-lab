@@ -340,12 +340,13 @@
       '<div class="card-header">' +
       "<div>" +
       '<h2 class="card-title">1. Evolución de promedios por grupo y periodo</h2>' +
-      '<p class="card-subtitle">La línea punteada proyecta el contrafactual paralelo del grupo tratado a partir de la brecha promedio previa.</p>' +
+      '<p class="card-subtitle">Compara el contrafactual que supone el DiD frente al contrafactual verdadero del grupo tratado.</p>' +
       "</div>" +
       "</div>" +
       '<div class="chart-wrap" id="means-chart-wrap">' +
       '<canvas id="did-means-chart" aria-label="Gráfica de promedios por grupo y periodo"></canvas>' +
       "</div>" +
+      '<div id="did-counterfactual-note" class="chart-note"></div>' +
       "</section>" +
       /* Salidas 2 y 3 en dos columnas */
       '<div class="two-col-grid">' +
@@ -395,6 +396,18 @@
       '<div id="did-es-table" style="margin-top:0.85rem;"></div>' +
       "</details>" +
       "</section>" +
+      /* Recuadro de referencia al libro */
+      '<aside class="book-ref-card" aria-label="Referencia bibliográfica del módulo">' +
+      '<div class="book-ref-text">' +
+      "<h2>Basado en el libro</h2>" +
+      "<p>" +
+      'Este módulo se basa en el <strong>capítulo 9, "Difference-in-Differences"</strong>, de ' +
+      "<em>Causal Inference: The Mixtape</em> de Scott Cunningham. " +
+      "El enlace abre la versión en línea actualizada del libro." +
+      "</p>" +
+      "</div>" +
+      '<a href="https://mixtape.scunning.com/09-difference_in_differences" class="btn btn-secondary btn-sm" target="_blank" rel="noopener noreferrer">Leer el capítulo en línea ↗</a>' +
+      "</aside>" +
       "</div>" +
       "</div>" +
       '<div id="did-toast" class="toast" role="status" aria-live="polite"></div>';
@@ -734,15 +747,19 @@
       var controlData = res.series.map(function (s) {
         return s.controlMean;
       });
-      var cfData = res.series.map(function (s) {
-        return s.counterfactualMean;
+      var didCfData = res.series.map(function (s) {
+        return s.didCounterfactualMean;
+      });
+      var trueCfData = res.series.map(function (s) {
+        return s.trueCounterfactualMean;
       });
 
       if (meansChart) {
         meansChart.data.labels = labels;
         meansChart.data.datasets[0].data = treatedData;
         meansChart.data.datasets[1].data = controlData;
-        meansChart.data.datasets[2].data = cfData;
+        meansChart.data.datasets[2].data = didCfData;
+        meansChart.data.datasets[3].data = trueCfData;
         meansChart.update("none");
         return;
       }
@@ -774,14 +791,28 @@
               tension: 0,
             },
             {
-              label: "Contrafactual del tratado",
-              data: cfData,
+              label: "Contrafactual que supone el DiD",
+              data: didCfData,
               borderColor: "#0f766e",
               backgroundColor: "#0f766e",
-              borderWidth: 2.2,
-              borderDash: [6, 5],
-              pointRadius: 3,
-              pointHoverRadius: 5,
+              borderWidth: 2.4,
+              borderDash: [8, 5],
+              pointStyle: "circle",
+              pointRadius: 3.5,
+              pointHoverRadius: 5.5,
+              spanGaps: false,
+              tension: 0,
+            },
+            {
+              label: "Contrafactual verdadero",
+              data: trueCfData,
+              borderColor: "#7c3aed",
+              backgroundColor: "#7c3aed",
+              borderWidth: 2.6,
+              borderDash: [2, 4],
+              pointStyle: "rectRot",
+              pointRadius: 4.5,
+              pointHoverRadius: 6.5,
               spanGaps: false,
               tension: 0,
             },
@@ -954,11 +985,37 @@
       });
     }
 
+    function renderCounterfactualNote(res) {
+      var noteEl = document.getElementById("did-counterfactual-note");
+      if (!noteEl) return;
+      var bias = res.estimators.bias;
+      var absBias = Math.abs(bias);
+      var overlapMsg =
+        absBias < 1e-9 && Math.abs(res.params.trendDiff) < 1e-9 && res.params.noise === 0
+          ? " Como hay tendencias paralelas y cero ruido, ambas líneas quedan exactamente encimadas."
+          : "";
+
+      noteEl.innerHTML =
+        '<strong>Sesgo = DiD − efecto verdadero:</strong> ' +
+        '<span class="chart-note-bias">' +
+        fmtSigned(bias, 3) +
+        "</span> (" +
+        fmt(res.estimators.did, 3) +
+        " − " +
+        fmt(res.estimators.trueEffect, 3) +
+        "). " +
+        "La distancia promedio entre las dos líneas punteadas después del tratamiento " +
+        "(<em>contrafactual verdadero − contrafactual que supone el DiD</em> en t ≥ 0) es justamente ese sesgo. " +
+        "Si el sesgo es positivo, el DiD sobreestima el efecto; si es negativo, lo subestima." +
+        overlapMsg;
+    }
+
     function updateSimulation() {
       syncInputsFromState();
       var res = didMath.analyzeDiD(state);
       renderInsight(res);
       renderMeansChart(res);
+      renderCounterfactualNote(res);
       renderTable2x2(res);
       renderEstimators(res);
       renderRegressionTable(res);

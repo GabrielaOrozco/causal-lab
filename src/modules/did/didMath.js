@@ -463,16 +463,27 @@
 
     var preGroupGap = treatedPre - controlPre;
 
+    var effectVal = Number(params.effect);
+
     var series = PERIODS.map(function (t, idx) {
       var tMean = treatedByPeriodSum[idx] / treatedByPeriodCount[idx];
       var cMean = controlByPeriodSum[idx] / controlByPeriodCount[idx];
-      // Contrafactual paralelo implícito del DiD desde t = -1 en adelante
-      var counterfactual = t >= REFERENCE_PERIOD ? cMean + preGroupGap : null;
+      // Contrafactual paralelo que supone el DiD desde t = -1 en adelante
+      var didCounterfactual = t >= REFERENCE_PERIOD ? cMean + preGroupGap : null;
+      // Contrafactual verdadero: en t = -1 coincide con el tratado; en t >= 0 resta el efecto verdadero
+      var trueCounterfactual =
+        t === REFERENCE_PERIOD
+          ? tMean
+          : t >= TREATMENT_PERIOD
+          ? tMean - effectVal
+          : null;
       return {
         period: t,
         treatedMean: tMean,
         controlMean: cMean,
-        counterfactualMean: counterfactual,
+        counterfactualMean: didCounterfactual,
+        didCounterfactualMean: didCounterfactual,
+        trueCounterfactualMean: trueCounterfactual,
       };
     });
 
@@ -602,8 +613,9 @@
         did: didEstimate,
       },
       estimators: {
-        trueEffect: Number(params.effect),
+        trueEffect: effectVal,
         did: didEstimate,
+        bias: didEstimate - effectVal,
         naiveBeforeAfter: naiveBeforeAfter,
         naiveTreatedControlPost: naiveTreatedControlPost,
       },
