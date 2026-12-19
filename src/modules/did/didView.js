@@ -15,17 +15,17 @@
   var PRESETS = [
     {
       id: "parallel",
-      label: "Tendencias paralelas",
+      label: "Tend. paralelas",
       params: { effect: 5, levelDiff: 4, trendDiff: 0, noise: 1.5, unitsPerGroup: 30 },
     },
     {
       id: "noiseless",
-      label: "Sin ruido (exacto)",
+      label: "Sin ruido",
       params: { effect: 5, levelDiff: 4, trendDiff: 0, noise: 0, unitsPerGroup: 30 },
     },
     {
       id: "non-parallel",
-      label: "Tendencias distintas",
+      label: "Tend. distintas",
       params: { effect: 5, levelDiff: 4, trendDiff: 1.2, noise: 1.0, unitsPerGroup: 30 },
     },
     {
@@ -99,8 +99,10 @@
   }
 
   /**
-   * Plugin de Chart.js para dibujar la línea vertical del inicio del tratamiento
-   * justo antes de t = 0 (entre índice 4 [t = -1] e índice 5 [t = 0]).
+   * Plugin de Chart.js para:
+   * - Sombrear la etapa post-tratamiento y trazar la línea vertical en t = 0
+   * - Sombrear el área de sesgo entre ambos contrafactuales (t >= -1) con etiqueta "Sesgo"
+   * - Dibujar un corchete/flecha vertical en t = 4 mostrando el efecto verdadero
    */
   var treatmentLinePlugin = {
     id: "treatmentLine",
@@ -120,8 +122,57 @@
       ctx.save();
 
       // Sombreado suave para la etapa post-tratamiento
-      ctx.fillStyle = "rgba(29, 78, 216, 0.04)";
+      ctx.fillStyle = "rgba(29, 78, 216, 0.035)";
       ctx.fillRect(xMid, yScale.top, xScale.right - xMid, yScale.bottom - yScale.top);
+
+      // Área sombreada del sesgo entre contrafactual verdadero y DiD (índices 4..9)
+      var series = pluginOptions.series || [];
+      if (series.length >= 10) {
+        var maxGapPx = 0;
+        for (var idx = postIdx; idx < series.length; idx++) {
+          var yT = yScale.getPixelForValue(series[idx].trueCounterfactualMean);
+          var yD = yScale.getPixelForValue(series[idx].didCounterfactualMean);
+          maxGapPx = Math.max(maxGapPx, Math.abs(yT - yD));
+        }
+
+        if (maxGapPx > 1.5) {
+          ctx.beginPath();
+          for (var i = preIdx; i < series.length; i++) {
+            var px = xScale.getPixelForValue(i);
+            var pyTrue = yScale.getPixelForValue(series[i].trueCounterfactualMean);
+            if (i === preIdx) ctx.moveTo(px, pyTrue);
+            else ctx.lineTo(px, pyTrue);
+          }
+          for (var j = series.length - 1; j >= preIdx; j--) {
+            var pxBack = xScale.getPixelForValue(j);
+            var pyDid = yScale.getPixelForValue(series[j].didCounterfactualMean);
+            ctx.lineTo(pxBack, pyDid);
+          }
+          ctx.closePath();
+          ctx.fillStyle = "rgba(217, 119, 6, 0.22)";
+          ctx.fill();
+
+          if (maxGapPx >= 10) {
+            var labelIdx = 7; // t = 2
+            var xLbl = (xScale.getPixelForValue(labelIdx) + xScale.getPixelForValue(labelIdx + 1)) / 2;
+            var yLblTrue =
+              (yScale.getPixelForValue(series[labelIdx].trueCounterfactualMean) +
+                yScale.getPixelForValue(series[labelIdx + 1].trueCounterfactualMean)) /
+              2;
+            var yLblDid =
+              (yScale.getPixelForValue(series[labelIdx].didCounterfactualMean) +
+                yScale.getPixelForValue(series[labelIdx + 1].didCounterfactualMean)) /
+              2;
+            var yLblMid = (yLblTrue + yLblDid) / 2;
+
+            ctx.fillStyle = "#92400e";
+            ctx.font = '700 11px "Inter", sans-serif';
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("Sesgo", xLbl, yLblMid);
+          }
+        }
+      }
 
       // Línea vertical de corte
       ctx.beginPath();
@@ -132,12 +183,65 @@
       ctx.lineTo(xMid, yScale.bottom);
       ctx.stroke();
 
-      // Etiqueta
+      // Etiqueta inicio del tratamiento
       ctx.setLineDash([]);
-      ctx.fillStyle = "#4a5565";
+      ctx.fillStyle = "#374151";
       ctx.font = '600 11px "Inter", sans-serif';
       ctx.textAlign = "left";
-      ctx.fillText("Inicio del tratamiento (t = 0)", xMid + 6, yScale.top + 14);
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText("Inicio (t = 0)", xMid + 6, yScale.top + 14);
+      ctx.restore();
+    },
+    afterDatasetsDraw: function (chart, _args, pluginOptions) {
+      if (!pluginOptions || !pluginOptions.enabled) return;
+      var series = pluginOptions.series || [];
+      if (series.length < 10) return;
+
+      var xScale = chart.scales.x;
+      var yScale = chart.scales.y;
+      var lastIdx = series.length - 1;
+      var lastPt = series[lastIdx];
+      var yTreated = yScale.getPixelForValue(lastPt.treatedMean);
+      var yTrueCf = yScale.getPixelForValue(lastPt.trueCounterfactualMean);
+      var diffPx = Math.abs(yTrueCf - yTreated);
+      if (diffPx < 6) return;
+
+      var xLast = xScale.getPixelForValue(lastIdx);
+      var xBr = xLast + 11;
+      var topY = Math.min(yTreated, yTrueCf);
+      var botY = Math.max(yTreated, yTrueCf);
+      var midY = (topY + botY) / 2;
+
+      var ctx = chart.ctx;
+      ctx.save();
+      ctx.strokeStyle = "#0284c7";
+      ctx.fillStyle = "#0369a1";
+      ctx.lineWidth = 1.8;
+
+      // Corchete / flecha vertical del efecto verdadero en t = 4
+      ctx.beginPath();
+      ctx.moveTo(xLast + 4, topY);
+      ctx.lineTo(xBr, topY);
+      ctx.lineTo(xBr, botY);
+      ctx.lineTo(xLast + 4, botY);
+      ctx.stroke();
+
+      // Puntas de flecha sutiles
+      if (diffPx >= 14) {
+        ctx.beginPath();
+        ctx.moveTo(xBr - 3, topY + 4);
+        ctx.lineTo(xBr, topY);
+        ctx.lineTo(xBr + 3, topY + 4);
+        ctx.moveTo(xBr - 3, botY - 4);
+        ctx.lineTo(xBr, botY);
+        ctx.lineTo(xBr + 3, botY - 4);
+        ctx.stroke();
+      }
+
+      ctx.font = '700 11px "Inter", sans-serif';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText("Efecto real", xBr + 5, midY);
       ctx.restore();
     },
   };
@@ -244,13 +348,14 @@
     var esChart = null;
     var toastTimer = null;
 
+    document.body.classList.add("has-mobile-bar");
+
     container.innerHTML =
       '<div class="module-header">' +
       '<a href="#/" class="breadcrumb">← Volver a módulos</a>' +
       "<h1>Diferencias en diferencias (DiD)</h1>" +
       '<p class="module-lead">' +
-      "Simula un panel balanceado de 10 periodos (t = −5 a 4) con una sola fecha de tratamiento en t = 0. " +
-      "Ajusta los parámetros para comprobar cuándo el estimador DiD recupera el efecto causal y cuándo falla." +
+      "Panel simulado (t = −5 a 4) con tratamiento en t = 0. Ajusta los controles para ver cuándo el DiD acierta o se sesga." +
       "</p>" +
       "</div>" +
       '<div class="did-workspace">' +
@@ -258,14 +363,14 @@
       '<aside class="controls-panel" aria-label="Controles de simulación">' +
       '<h2 class="panel-title">Escenarios rápidos</h2>' +
       '<div class="presets-grid" id="did-presets"></div>' +
-      '<h2 class="panel-title">Parámetros del DGP</h2>' +
+      '<h2 class="panel-title">Parámetros</h2>' +
       '<div class="control-group">' +
       '<div class="control-label-row">' +
       '<label for="ctrl-effect">Efecto verdadero (τ)</label>' +
       '<span class="control-value" id="val-effect"></span>' +
       "</div>" +
       '<input id="ctrl-effect" type="range" min="-10" max="10" step="0.5">' +
-      '<p class="control-hint">Impacto causal aplicado a tratados cuando t ≥ 0.</p>' +
+      '<p class="control-hint">Impacto real en tratados desde t = 0.</p>' +
       "</div>" +
       '<div class="control-group">' +
       '<div class="control-label-row">' +
@@ -273,7 +378,7 @@
       '<span class="control-value" id="val-level"></span>' +
       "</div>" +
       '<input id="ctrl-level" type="range" min="-10" max="10" step="0.5">' +
-      '<p class="control-hint">Desfase basal entre tratado y control (sesga tratado − control).</p>' +
+      '<p class="control-hint">Brecha inicial entre grupos.</p>' +
       "</div>" +
       '<div class="control-group">' +
       '<div class="control-label-row">' +
@@ -281,27 +386,27 @@
       '<span class="control-value" id="val-trend"></span>' +
       "</div>" +
       '<input id="ctrl-trend" type="range" min="-2" max="2" step="0.1">' +
-      '<p class="control-hint">Si ≠ 0, rompe el supuesto de tendencias paralelas.</p>' +
+      '<p class="control-hint">Si ≠ 0, rompe tendencias paralelas.</p>' +
       "</div>" +
       '<div class="control-group">' +
       '<div class="control-label-row">' +
-      '<label for="ctrl-noise">Ruido aleatorio (σ)</label>' +
+      '<label for="ctrl-noise">Ruido (σ)</label>' +
       '<span class="control-value" id="val-noise"></span>' +
       "</div>" +
       '<input id="ctrl-noise" type="range" min="0" max="6" step="0.2">' +
-      '<p class="control-hint">Desviación estándar del error individual por periodo.</p>' +
+      '<p class="control-hint">Dispersión del error individual.</p>' +
       "</div>" +
       '<div class="control-group">' +
       '<div class="control-label-row">' +
-      '<label for="ctrl-units">Unidades por grupo (N)</label>' +
+      '<label for="ctrl-units">Unidades / grupo (N)</label>' +
       '<span class="control-value" id="val-units"></span>' +
       "</div>" +
       '<input id="ctrl-units" type="range" min="5" max="100" step="1">' +
-      '<p class="control-hint">Total de unidades en el panel = 2N.</p>' +
+      '<p class="control-hint">Total del panel = 2N.</p>' +
       "</div>" +
       '<div class="seed-box">' +
       '<div class="control-label-row">' +
-      '<label for="ctrl-seed">Semilla aleatoria</label>' +
+      '<label for="ctrl-seed">Semilla</label>' +
       "</div>" +
       '<div class="seed-row">' +
       '<input id="ctrl-seed" class="seed-input" type="number" min="1" max="999999" step="1">' +
@@ -318,20 +423,21 @@
       /* Columna derecha de resultados */
       '<div class="outputs-column">' +
       '<div id="did-insight" class="insight-banner" role="status"></div>' +
+      '<div id="did-kpi-grid" class="kpi-grid" aria-label="Resultados principales"></div>' +
       '<details class="guide-details">' +
-      "<summary>Cómo funciona este método (explicación breve)</summary>" +
+      "<summary>Cómo funciona este método</summary>" +
       '<div class="guide-content">' +
       "<div>" +
       "<h4>1. La doble diferencia</h4>" +
-      "<p>Comparar solo antes y después del grupo tratado mezcla el efecto del tratamiento con la evolución natural en el tiempo. Comparar tratado y control solo después mezcla el efecto con diferencias previas de nivel. DiD resta ambas brechas.</p>" +
+      "<p>Comparar solo antes y después confunde el efecto con la tendencia temporal; comparar grupos solo después confunde el efecto con brechas previas. DiD resta ambas diferencias.</p>" +
       "</div>" +
       "<div>" +
       "<h4>2. Tendencias paralelas</h4>" +
-      "<p>La identificación exige que, sin intervención, el grupo tratado habría seguido la misma pendiente que el control. Si la diferencia de tendencias ≠ 0, el estimador DiD se sesga y el contrafactual deja de ser válido.</p>" +
+      "<p>Sin tratamiento, el grupo tratado debería seguir la misma pendiente que el control. Si sus tendencias difieren, el DiD se sesga.</p>" +
       "</div>" +
       "<div>" +
-      "<h4>3. Event study como diagnóstico</h4>" +
-      "<p>Al estimar efectos dinámicos periodo a periodo (con t = −1 fijo en 0), los coeficientes previos (t ≤ −2) deberían rondar cero. Desviaciones sistemáticas antes de t = 0 alertan sobre tendencias no paralelas.</p>" +
+      "<h4>3. Event study</h4>" +
+      "<p>Con t = −1 fijo en 0, los coeficientes previos (t ≤ −2) deberían rondar cero. Si se desvían, las tendencias no son paralelas.</p>" +
       "</div>" +
       "</div>" +
       "</details>" +
@@ -340,7 +446,7 @@
       '<div class="card-header">' +
       "<div>" +
       '<h2 class="card-title">1. Evolución de promedios por grupo y periodo</h2>' +
-      '<p class="card-subtitle">Compara el contrafactual que supone el DiD frente al contrafactual verdadero del grupo tratado.</p>' +
+      '<p class="card-subtitle">Tonos azules para el grupo tratado y sus dos contrafactuales; naranja para el grupo control.</p>' +
       "</div>" +
       "</div>" +
       '<div class="chart-wrap" id="means-chart-wrap">' +
@@ -354,7 +460,7 @@
       '<div class="card-header">' +
       "<div>" +
       '<h2 class="card-title">2. Tabla 2×2 paso a paso</h2>' +
-      '<p class="card-subtitle">Promedios celulares antes (t &lt; 0) y después (t ≥ 0).</p>' +
+      '<p class="card-subtitle">Promedios antes (t &lt; 0) y después (t ≥ 0).</p>' +
       "</div>" +
       "</div>" +
       '<div id="did-table-2x2"></div>' +
@@ -363,7 +469,7 @@
       '<div class="card-header">' +
       "<div>" +
       '<h2 class="card-title">3. Comparación de estimadores</h2>' +
-      '<p class="card-subtitle">Sesgo respecto al efecto verdadero configurado (τ).</p>' +
+      '<p class="card-subtitle">Sesgo respecto al efecto verdadero (τ).</p>' +
       "</div>" +
       "</div>" +
       '<div id="did-estimators"></div>' +
@@ -373,8 +479,8 @@
       '<section class="card">' +
       '<div class="card-header">' +
       "<div>" +
-      '<h2 class="card-title">4. Regresión MCO con errores agrupados por unidad</h2>' +
-      '<p class="card-subtitle">Modelo: Y<sub>it</sub> = b₀ + b₁·Tratado<sub>i</sub> + b₂·Después<sub>t</sub> + b₃·(Tratado<sub>i</sub> × Después<sub>t</sub>) + u<sub>it</sub></p>' +
+      '<h2 class="card-title">4. Regresión MCO con errores agrupados</h2>' +
+      '<p class="card-subtitle">Y<sub>it</sub> = b₀ + b₁·Tratado<sub>i</sub> + b₂·Después<sub>t</sub> + b₃·(Tratado<sub>i</sub> × Después<sub>t</sub>) + u<sub>it</sub></p>' +
       "</div>" +
       '<span class="match-badge" id="did-b3-match"></span>' +
       "</div>" +
@@ -384,8 +490,8 @@
       '<section class="card">' +
       '<div class="card-header">' +
       "<div>" +
-      '<h2 class="card-title">5. Event study con efectos fijos de unidad y periodo</h2>' +
-      '<p class="card-subtitle">Periodo t = −1 fijado en 0 como referencia. Intervalos de confianza al 95% (t de Student, errores agrupados CR1).</p>' +
+      '<h2 class="card-title">5. Event study con efectos fijos</h2>' +
+      '<p class="card-subtitle">Referencia t = −1 fija en 0 · IC 95% con errores agrupados por unidad (CR1).</p>' +
       "</div>" +
       "</div>" +
       '<div class="chart-wrap" id="es-chart-wrap">' +
@@ -401,15 +507,15 @@
       '<div class="book-ref-text">' +
       "<h2>Basado en el libro</h2>" +
       "<p>" +
-      'Este módulo se basa en el <strong>capítulo 9, "Difference-in-Differences"</strong>, de ' +
-      "<em>Causal Inference: The Mixtape</em> de Scott Cunningham. " +
-      "El enlace abre la versión en línea actualizada del libro." +
+      'Basado en el <strong>capítulo 9, "Difference-in-Differences"</strong>, de ' +
+      "<em>Causal Inference: The Mixtape</em> de Scott Cunningham (versión en línea actualizada)." +
       "</p>" +
       "</div>" +
       '<a href="https://mixtape.scunning.com/09-difference_in_differences" class="btn btn-secondary btn-sm" target="_blank" rel="noopener noreferrer">Leer el capítulo en línea ↗</a>' +
       "</aside>" +
       "</div>" +
       "</div>" +
+      '<div id="did-mobile-bar" class="mobile-sticky-bar" aria-label="Resumen rápido en móvil"></div>' +
       '<div id="did-toast" class="toast" role="status" aria-live="polite"></div>';
 
     // Referencias a controles
@@ -460,7 +566,7 @@
       valLevel.textContent = fmtSigned(state.levelDiff, 1);
       valTrend.textContent = fmtSigned(state.trendDiff, 1);
       valNoise.textContent = Number(state.noise).toFixed(1);
-      valUnits.textContent = state.unitsPerGroup + " (" + state.unitsPerGroup * 2 + " total)";
+      valUnits.textContent = state.unitsPerGroup + " (2N = " + state.unitsPerGroup * 2 + ")";
       renderPresets();
     }
 
@@ -475,6 +581,58 @@
       }, 2200);
     }
 
+    function biasLevelClass(absBias) {
+      if (absBias < 0.25) return "ok";
+      if (absBias < 1.0) return "warn";
+      return "bad";
+    }
+
+    function renderKpis(res) {
+      var grid = document.getElementById("did-kpi-grid");
+      var bar = document.getElementById("did-mobile-bar");
+      var bias = res.estimators.bias;
+      var absBias = Math.abs(bias);
+      var level = biasLevelClass(absBias);
+
+      var biasSub =
+        absBias < 1e-6
+          ? "Sin sesgo"
+          : bias > 0
+          ? "Sobreestima el efecto"
+          : "Subestima el efecto";
+
+      if (grid) {
+        grid.innerHTML =
+          '<div class="kpi-card">' +
+          '<span class="kpi-label">Efecto verdadero (τ)</span>' +
+          '<span class="kpi-value">' + fmtSigned(res.estimators.trueEffect, 2) + "</span>" +
+          '<span class="kpi-sub">Parámetro real del DGP</span>' +
+          "</div>" +
+          '<div class="kpi-card kpi-did">' +
+          '<span class="kpi-label">Estimado DiD</span>' +
+          '<span class="kpi-value">' + fmtSigned(res.estimators.did, 3) + "</span>" +
+          '<span class="kpi-sub">Doble diferencia (b₃)</span>' +
+          "</div>" +
+          '<div class="kpi-card kpi-bias-' + level + '">' +
+          '<span class="kpi-label">Sesgo (DiD − τ)</span>' +
+          '<span class="kpi-value">' + fmtSigned(bias, 3) + "</span>" +
+          '<span class="kpi-sub">' + biasSub + "</span>" +
+          "</div>";
+      }
+
+      if (bar) {
+        bar.innerHTML =
+          '<div class="mobile-bar-item">' +
+          '<span class="mobile-bar-label">DiD:</span>' +
+          '<span class="mobile-bar-val">' + fmtSigned(res.estimators.did, 2) + "</span>" +
+          "</div>" +
+          '<div class="mobile-bar-item">' +
+          '<span class="mobile-bar-label">Sesgo:</span>' +
+          '<span class="mobile-bar-val bias-' + level + '">' + fmtSigned(bias, 2) + "</span>" +
+          "</div>";
+      }
+    }
+
     function renderInsight(res) {
       var box = document.getElementById("did-insight");
       var trendDiff = res.params.trendDiff;
@@ -484,34 +642,43 @@
       if (Math.abs(trendDiff) < 1e-9 && noise === 0) {
         box.className = "insight-banner status-ok";
         box.innerHTML =
+          '<span class="insight-icon" aria-hidden="true">✓</span>' +
+          '<div class="insight-content">' +
           '<span class="insight-title">Identificación exacta (sin ruido y tendencias paralelas)</span>' +
-          '<p class="insight-body">El estimador DiD (' +
+          '<p class="insight-body">El DiD (' +
           fmt(res.estimators.did, 3) +
           ") coincide exactamente con el efecto verdadero (" +
           fmt(res.estimators.trueEffect, 3) +
           "), sin importar la diferencia de nivel (" +
           fmtSigned(res.params.levelDiff, 1) +
-          "). Todos los coeficientes previos del Event study son exactamente 0.</p>";
+          ").</p>" +
+          "</div>";
       } else if (Math.abs(trendDiff) >= 1e-9) {
         box.className = "insight-banner status-warn";
         box.innerHTML =
-          '<span class="insight-title">Supuesto de tendencias paralelas roto (Δ tendencia = ' +
+          '<span class="insight-icon" aria-hidden="true">!</span>' +
+          '<div class="insight-content">' +
+          '<span class="insight-title">Tendencias paralelas rotas (Δ tendencia = ' +
           fmtSigned(trendDiff, 1) +
           ")</span>" +
-          '<p class="insight-body">Como el grupo tratado crece distinto incluso antes del tratamiento, el DiD presenta un sesgo de ' +
+          '<p class="insight-body">Los grupos ya divergían antes del tratamiento: el DiD tiene un sesgo de ' +
           fmtSigned(biasDiD, 3) +
-          ". Observa cómo los coeficientes previos (t ≤ −2) en el Event study se alejan de cero.</p>";
+          " y los coeficientes previos en el Event study dejan de ser cero.</p>" +
+          "</div>";
       } else {
         box.className = "insight-banner status-ok";
         box.innerHTML =
-          '<span class="insight-title">Tendencias paralelas válidas con variación muestral</span>' +
-          '<p class="insight-body">Aunque existe diferencia de nivel (' +
+          '<span class="insight-icon" aria-hidden="true">✓</span>' +
+          '<div class="insight-content">' +
+          '<span class="insight-title">Tendencias paralelas válidas</span>' +
+          '<p class="insight-body">El DiD elimina la diferencia de nivel (' +
           fmtSigned(res.params.levelDiff, 1) +
-          ") que sesga la comparación simple tratado − control, el DiD elimina ese desfase. La diferencia muestral (" +
+          "). La variación restante (" +
           fmtSigned(biasDiD, 3) +
-          ") proviene únicamente del ruido aleatorio (σ = " +
+          ") proviene solo del ruido (σ = " +
           fmt(noise, 1) +
-          ").</p>";
+          ").</p>" +
+          "</div>";
       }
     }
 
@@ -520,45 +687,37 @@
       var el = document.getElementById("did-table-2x2");
       el.innerHTML =
         '<div class="table-scroll">' +
-        '<table class="data-table">' +
+        '<table class="data-table data-table-compact">' +
         "<thead><tr>" +
-        "<th>Grupo</th><th>Antes (t &lt; 0)</th><th>Después (t ≥ 0)</th><th>Diferencia (Desp − Ant)</th>" +
+        "<th>Grupo</th><th>Antes</th><th>Después</th><th>Cambio</th>" +
         "</tr></thead>" +
         "<tbody>" +
         "<tr>" +
         "<td>Tratado</td>" +
-        '<td class="num">' + fmt(t.treatedPre, 3) + "</td>" +
-        '<td class="num">' + fmt(t.treatedPost, 3) + "</td>" +
-        '<td class="num">' + fmtSigned(t.treatedDiff, 3) + "</td>" +
+        '<td class="num">' + fmt(t.treatedPre, 2) + "</td>" +
+        '<td class="num">' + fmt(t.treatedPost, 2) + "</td>" +
+        '<td class="num">' + fmtSigned(t.treatedDiff, 2) + "</td>" +
         "</tr>" +
         "<tr>" +
         "<td>Control</td>" +
-        '<td class="num">' + fmt(t.controlPre, 3) + "</td>" +
-        '<td class="num">' + fmt(t.controlPost, 3) + "</td>" +
-        '<td class="num">' + fmtSigned(t.controlDiff, 3) + "</td>" +
+        '<td class="num">' + fmt(t.controlPre, 2) + "</td>" +
+        '<td class="num">' + fmt(t.controlPost, 2) + "</td>" +
+        '<td class="num">' + fmtSigned(t.controlDiff, 2) + "</td>" +
         "</tr>" +
         '<tr class="row-highlight">' +
-        "<td>Diferencia entre grupos</td>" +
-        '<td class="num">' + fmtSigned(t.treatedPre - t.controlPre, 3) + "</td>" +
-        '<td class="num">' + fmtSigned(t.treatedPost - t.controlPost, 3) + "</td>" +
-        '<td class="num">DiD = ' + fmt(t.did, 3) + "</td>" +
+        "<td>Tratado − Control</td>" +
+        '<td class="num">' + fmtSigned(t.treatedPre - t.controlPre, 2) + "</td>" +
+        '<td class="num">' + fmtSigned(t.treatedPost - t.controlPost, 2) + "</td>" +
+        '<td class="num did-cell-highlight">DiD = ' + fmt(t.did, 3) + "</td>" +
         "</tr>" +
         "</tbody>" +
         "</table>" +
         "</div>" +
         '<div class="calc-steps">' +
-        "DiD = (T<sub>después</sub> − T<sub>antes</sub>) − (C<sub>después</sub> − C<sub>antes</sub>)<br>" +
+        "DiD = (T<sub>desp</sub> − T<sub>ant</sub>) − (C<sub>desp</sub> − C<sub>ant</sub>)<br>" +
         "DiD = (" +
-        fmt(t.treatedPost, 3) +
-        " − " +
-        fmt(t.treatedPre, 3) +
-        ") − (" +
-        fmt(t.controlPost, 3) +
-        " − " +
-        fmt(t.controlPre, 3) +
-        ") = " +
         fmt(t.treatedDiff, 3) +
-        " − (" +
+        ") − (" +
         fmt(t.controlDiff, 3) +
         ") = <strong>" +
         fmt(t.did, 4) +
@@ -671,7 +830,7 @@
         '<div class="table-scroll">' +
         '<table class="data-table">' +
         "<thead><tr>" +
-        "<th>Coeficiente</th><th>Estimación</th><th>EE agrupado</th><th>Estadístico t</th><th>p-valor</th><th>IC 95%</th>" +
+        "<th>Coeficiente</th><th>Est.</th><th>EE</th><th>t</th><th>p-valor</th><th>IC 95%</th>" +
         "</tr></thead>" +
         "<tbody>" +
         rowsHtml +
@@ -760,6 +919,7 @@
         meansChart.data.datasets[1].data = controlData;
         meansChart.data.datasets[2].data = didCfData;
         meansChart.data.datasets[3].data = trueCfData;
+        meansChart.options.plugins.treatmentLine.series = res.series;
         meansChart.update("none");
         return;
       }
@@ -775,43 +935,47 @@
               data: treatedData,
               borderColor: "#1d4ed8",
               backgroundColor: "#1d4ed8",
-              borderWidth: 2.5,
-              pointRadius: 4,
-              pointHoverRadius: 6,
+              borderWidth: 2.8,
+              pointStyle: "circle",
+              pointRadius: 4.5,
+              pointHoverRadius: 6.5,
               tension: 0,
             },
             {
               label: "Grupo control",
               data: controlData,
-              borderColor: "#b45309",
-              backgroundColor: "#b45309",
-              borderWidth: 2.5,
-              pointRadius: 4,
-              pointHoverRadius: 6,
+              borderColor: "#c2410c",
+              backgroundColor: "#c2410c",
+              borderWidth: 2.6,
+              pointStyle: "rect",
+              pointRadius: 4.5,
+              pointHoverRadius: 6.5,
               tension: 0,
             },
             {
               label: "Contrafactual que supone el DiD",
               data: didCfData,
-              borderColor: "#0f766e",
-              backgroundColor: "#0f766e",
+              borderColor: "#4338ca",
+              backgroundColor: "#ffffff",
+              pointBorderColor: "#4338ca",
+              pointBorderWidth: 2,
               borderWidth: 2.4,
-              borderDash: [8, 5],
-              pointStyle: "circle",
-              pointRadius: 3.5,
-              pointHoverRadius: 5.5,
+              borderDash: [10, 5],
+              pointStyle: "triangle",
+              pointRadius: 5.5,
+              pointHoverRadius: 7,
               spanGaps: false,
               tension: 0,
             },
             {
               label: "Contrafactual verdadero",
               data: trueCfData,
-              borderColor: "#7c3aed",
-              backgroundColor: "#7c3aed",
+              borderColor: "#0284c7",
+              backgroundColor: "#0284c7",
               borderWidth: 2.6,
-              borderDash: [2, 4],
+              borderDash: [3, 4],
               pointStyle: "rectRot",
-              pointRadius: 4.5,
+              pointRadius: 5,
               pointHoverRadius: 6.5,
               spanGaps: false,
               tension: 0,
@@ -822,6 +986,9 @@
           responsive: true,
           maintainAspectRatio: false,
           animation: false,
+          layout: {
+            padding: { right: 78 },
+          },
           interaction: {
             mode: "index",
             intersect: false,
@@ -847,6 +1014,7 @@
               enabled: true,
               preIndex: 4,
               postIndex: 5,
+              series: res.series,
             },
           },
           scales: {
@@ -1014,6 +1182,7 @@
       syncInputsFromState();
       var res = didMath.analyzeDiD(state);
       renderInsight(res);
+      renderKpis(res);
       renderMeansChart(res);
       renderCounterfactualNote(res);
       renderTable2x2(res);
@@ -1098,6 +1267,7 @@
 
     return function cleanup() {
       clearTimeout(toastTimer);
+      document.body.classList.remove("has-mobile-bar");
       if (meansChart) {
         meansChart.destroy();
         meansChart = null;
